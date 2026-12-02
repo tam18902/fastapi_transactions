@@ -23,7 +23,7 @@ async def process_transaction(message: str):
         # Get total successful transactions before this one
         total_before = 0
         pipeline = [
-            {"$match": {"user_id": user_id, "status": "success"}},
+            {"$match": {"user_id": user_id, "status": "success", "transaction_id": {"$ne": transaction_id}}},
             {"$group": {"_id": "$user_id", "total_amount": {"$sum": "$amount"}}}
         ]
         async for doc in db.transactions.aggregate(pipeline):

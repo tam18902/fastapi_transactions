@@ -50,3 +50,35 @@ async def test_worker_skips_newer_failed_transaction(monkeypatch):
         {"user_id": 42, "status": "success", "transaction_id": {"$ne": "current"}},
         sort=[("timestamp", -1)],
     )
+
+
+@pytest.mark.asyncio
+async def test_worker_does_not_count_current_transaction_twice(monkeypatch):
+    transactions = [
+        {"user_id": 42, "transaction_id": "previous", "amount": 100, "status": "success"},
+        {"user_id": 42, "transaction_id": "current", "amount": 25, "status": "success"},
+    ]
+
+    async def aggregate(pipeline):
+        criteria = pipeline[0]["$match"]
+        total = sum(
+            tx["amount"] for tx in transactions
+            if tx["user_id"] == criteria["user_id"]
+            and tx["status"] == criteria["status"]
+            and tx["transaction_id"] != criteria.get("transaction_id", {}).get("$ne")
+        )
+        yield {"total_amount": total}
+
+    collection = SimpleNamespace(
+        aggregate=aggregate,
+        find_one=AsyncMock(return_value=None),
+        update_one=AsyncMock(return_value=SimpleNamespace(modified_count=1)),
+    )
+    monkeypatch.setattr(worker, "get_database", AsyncMock(return_value=SimpleNamespace(transactions=collection)))
+
+    message = json.dumps({"user_id": 42, "transaction_id": "current", "amount": 25})
+    await worker.process_transaction(message)
+
+    update = collection.update_one.await_args.args[1]["$set"]
+    assert update["total_before"] == 100
+    assert update["total_after"] == 125
